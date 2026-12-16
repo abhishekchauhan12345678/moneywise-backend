@@ -1,28 +1,19 @@
 package com.moneywise;
-import java.sql.Connection;
-import java.util.Map;
-import java.util.HashMap;
+
 import java.math.BigDecimal;
+import java.sql.Connection;
 import java.sql.PreparedStatement;
+import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.time.LocalDate;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
-import java.sql.ResultSet;
+import java.util.Map;
+
 public class TransactionDAO {
 
     public void saveTransaction(Transaction transaction) throws SQLException {
-    	
-    	if(transaction == null ) {
-    		throw new IllegalArgumentException("Transaction cannot be null.");
-    	}
-    	if (transaction.getType() == TransactionType.EXPENSE) {
-            BigDecimal currentBalance = getBalance();
-            if (currentBalance.compareTo(transaction.getAmount()) < 0) {
-                throw new InsufficientBalanceException("Income is less than this expense amount.");
-            }
-        }
-        // The ? marks are placeholder to prevent SQL injection hacking
         String sql = "INSERT INTO transactions (transaction_type, amount, transaction_date, description, category) VALUES (?, ?, ?, ?, ?)";
 
         try (Connection conn = DatabaseConnection.getConnection();
@@ -30,50 +21,33 @@ public class TransactionDAO {
 
             pstmt.setString(1, transaction.getType().name());
             pstmt.setBigDecimal(2, transaction.getAmount());
-            pstmt.setDate(3, java.sql.Date.valueOf(transaction.getDate())); // Converts Java date to SQL date
+            pstmt.setDate(3, java.sql.Date.valueOf(transaction.getDate()));
             pstmt.setString(4, transaction.getDescription());
             pstmt.setString(5, transaction.getCategory().name());
 
             pstmt.executeUpdate();
-            System.out.println("Successfully saved to database: " + transaction.getDescription());
-
-        } catch (SQLException e) {
-            System.out.println("Failed to save transaction.");
-            e.printStackTrace();
         }
     }
-    
-    public List<Transaction> getAllTransactions() throws SQLException {
 
+    public List<Transaction> getAllTransactions() throws SQLException {
         List<Transaction> transactions = new ArrayList<>();
 
         String sql = "SELECT transaction_type, amount, transaction_date, description, category "
                 + "FROM transactions ORDER BY transaction_date DESC";
+
         try (Connection conn = DatabaseConnection.getConnection();
              PreparedStatement pstmt = conn.prepareStatement(sql);
              ResultSet rs = pstmt.executeQuery()) {
 
             while (rs.next()) {
-
-                Transaction transaction = new Transaction(
-                    TransactionType.valueOf(rs.getString("transaction_type")),
-                    rs.getBigDecimal("amount"),
-                    rs.getDate("transaction_date").toLocalDate(),
-                    rs.getString("description"),
-                    TransactionCategory.valueOf(rs.getString("category"))
-                );
-
-                transactions.add(transaction);
+                transactions.add(mapRow(rs));
             }
         }
 
         return transactions;
     }
-    
-    // update 
-    
-    public void updateTransaction(int id, BigDecimal amount) throws SQLException {
 
+    public void updateTransaction(int id, BigDecimal amount) throws SQLException {
         String sql = "UPDATE transactions SET amount = ? WHERE id = ?";
 
         try (Connection conn = DatabaseConnection.getConnection();
@@ -81,37 +55,22 @@ public class TransactionDAO {
 
             pstmt.setBigDecimal(1, amount);
             pstmt.setInt(2, id);
-
-            int rows = pstmt.executeUpdate();
-
-            if (rows > 0) {
-                System.out.println("Transaction updated successfully!");
-            } else {
-                System.out.println("Transaction ID not found!");
-            }
+            pstmt.executeUpdate();
         }
     }
-    
-    public void deleteTransaction(int id) throws SQLException {
 
-        String sql = "DELETE FROM transactions where id = ?";
+    public void deleteTransaction(int id) throws SQLException {
+        String sql = "DELETE FROM transactions WHERE id = ?";
 
         try (Connection conn = DatabaseConnection.getConnection();
              PreparedStatement pstmt = conn.prepareStatement(sql)) {
 
             pstmt.setInt(1, id);
-
-            int rows = pstmt.executeUpdate();
-
-            if (rows > 0) {
-                System.out.println("Transaction deleted successfully!");
-            } else {
-                System.out.println("Transaction ID not found!");
-            }
+            pstmt.executeUpdate();
         }
     }
-    public BigDecimal getBalance() throws SQLException {
 
+    public BigDecimal getBalance() throws SQLException {
         String sql = "SELECT SUM(CASE " +
                      "WHEN transaction_type = 'INCOME' THEN amount " +
                      "WHEN transaction_type = 'EXPENSE' THEN -amount " +
@@ -122,24 +81,15 @@ public class TransactionDAO {
              ResultSet rs = pstmt.executeQuery()) {
 
             if (rs.next()) {
-
                 BigDecimal answer = rs.getBigDecimal("balance");
-
-                if (answer == null) {
-                    return BigDecimal.ZERO;
-                }
-
-                return answer;
+                return answer != null ? answer : BigDecimal.ZERO;
             }
         }
 
         return BigDecimal.ZERO;
     }
-    
-    
-    // MONTHLY INCOME
-    public BigDecimal getMonthlyIncome(int month, int year) throws SQLException {
 
+    public BigDecimal getMonthlyIncome(int month, int year) throws SQLException {
         String sql = "SELECT COALESCE(SUM(amount), 0) AS total " +
                      "FROM transactions " +
                      "WHERE transaction_type = 'INCOME' " +
@@ -161,15 +111,8 @@ public class TransactionDAO {
 
         return BigDecimal.ZERO;
     }
-    
-    
-    
-    // MONTHLY EXPENSE
-    
-    
-    
-    public BigDecimal getMonthlyExpense(int month, int year) throws SQLException {
 
+    public BigDecimal getMonthlyExpense(int month, int year) throws SQLException {
         String sql = "SELECT COALESCE(SUM(amount), 0) AS total " +
                      "FROM transactions " +
                      "WHERE transaction_type = 'EXPENSE' " +
@@ -191,16 +134,16 @@ public class TransactionDAO {
 
         return BigDecimal.ZERO;
     }
-    
-    // sorting according to time
-    
-    public List<Transaction> getTransactionsByDateRange(
-            LocalDate startDate, LocalDate endDate) {
 
+    public BigDecimal getMonthlySavings(int month, int year) throws SQLException {
+        return getMonthlyIncome(month, year).subtract(getMonthlyExpense(month, year));
+    }
+
+    public List<Transaction> getTransactionsByDateRange(LocalDate startDate, LocalDate endDate) throws SQLException {
         List<Transaction> transactions = new ArrayList<>();
 
         String query = """
-                SELECT *
+                SELECT transaction_type, amount, transaction_date, description, category
                 FROM transactions
                 WHERE transaction_date BETWEEN ? AND ?
                 ORDER BY transaction_date
@@ -212,173 +155,123 @@ public class TransactionDAO {
             ps.setDate(1, java.sql.Date.valueOf(startDate));
             ps.setDate(2, java.sql.Date.valueOf(endDate));
 
-            ResultSet rs = ps.executeQuery();
-
-            while (rs.next()) {
-
-                Transaction transaction = new Transaction(
-                        TransactionType.valueOf(rs.getString("transaction_type")),
-                        rs.getBigDecimal("amount"),
-                        rs.getDate("transaction_date").toLocalDate(),
-                        rs.getString("description"),
-                        TransactionCategory.valueOf(rs.getString("category"))
-                );
-
-                transactions.add(transaction);
+            try (ResultSet rs = ps.executeQuery()) {
+                while (rs.next()) {
+                    transactions.add(mapRow(rs));
+                }
             }
-
-        } catch (SQLException e) {
-            e.printStackTrace();
         }
 
         return transactions;
     }
-    
-    
-    
-    // MONTHLY SAVING
-    
-    public BigDecimal getMonthlySavings(int month, int year) throws SQLException {
-        if (month < 1 || month > 12) {
-            throw new IllegalArgumentException("Month must be between 1 and 12.");
-        }
-        if (year <= 0) {
-            throw new IllegalArgumentException("Year must be a positive number.");
+
+    public Map<TransactionCategory, BigDecimal> getCategoryWiseExpenses(int month, int year) throws SQLException {
+        Map<TransactionCategory, BigDecimal> expenses = new HashMap<>();
+
+        String query = """
+                SELECT category, SUM(amount) AS total
+                FROM transactions
+                WHERE transaction_type = 'EXPENSE'
+                AND MONTH(transaction_date) = ?
+                AND YEAR(transaction_date) = ?
+                GROUP BY category
+                ORDER BY total DESC
+                """;
+
+        try (Connection conn = DatabaseConnection.getConnection();
+             PreparedStatement ps = conn.prepareStatement(query)) {
+
+            ps.setInt(1, month);
+            ps.setInt(2, year);
+
+            try (ResultSet rs = ps.executeQuery()) {
+                while (rs.next()) {
+                    TransactionCategory category = TransactionCategory.valueOf(rs.getString("category"));
+                    BigDecimal amount = rs.getBigDecimal("total");
+                    expenses.put(category, amount);
+                }
+            }
         }
 
-        BigDecimal income = getMonthlyIncome(month, year);
-        BigDecimal expense = getMonthlyExpense(month, year);
-
-        return income.subtract(expense);
+        return expenses;
     }
-    
-    
-   public  Map<TransactionCategory,BigDecimal> getCategoryWiseExpenses(int month, int year){
-	     Map<TransactionCategory,BigDecimal> expenses = new HashMap<>();
-	    
-	     String query = """
-	             SELECT category, SUM(amount) AS total
-	             FROM transactions
-	             WHERE transaction_type = 'EXPENSE'
-	             AND MONTH(transaction_date) = ?
-	             AND YEAR(transaction_date) = ?
-	             GROUP BY category
-	             ORDER BY total DESC
-	             """;
-	     
-	     try (Connection conn = DatabaseConnection.getConnection();
-	             PreparedStatement ps = conn.prepareStatement(query)) {
-	    	 
-	    	 ps.setInt(1, month);
-	    	 ps.setInt(2, year);
-	    	 ResultSet rs =  ps.executeQuery();
-	    	 while(rs.next()) {
-	    		   TransactionCategory category =
-	                       TransactionCategory.valueOf(rs.getString("category"));
-	    		            BigDecimal amount = rs.getBigDecimal("total");
-	    		            expenses.put(category, amount);
-	    	 }
-	    	 
-	     } catch(SQLException e) {
-	    	 e.printStackTrace();
-	     }
-	     return expenses;
-   }
-   // search by description
-   
-   public List<Transaction> searchByDescription(String keyword) throws SQLException {
-	    List<Transaction> results = new ArrayList<>();
-	  
-	    if (keyword == null || keyword.trim().isEmpty()) {
-	        throw new IllegalArgumentException("Search keyword cannot be empty.");
-	    }
-	    
-	    String sql = "SELECT transaction_type, amount, transaction_date, description, category " +
-	                 "FROM transactions " +
-	                 "WHERE description LIKE ? " +
-	                 "ORDER BY transaction_date DESC";
 
-	    try (Connection conn = DatabaseConnection.getConnection();
-	         PreparedStatement pstmt = conn.prepareStatement(sql)) {
+    public List<Transaction> searchByDescription(String keyword) throws SQLException {
+        List<Transaction> results = new ArrayList<>();
 
-	        pstmt.setString(1, "%" + keyword.trim() + "%");
+        String sql = "SELECT transaction_type, amount, transaction_date, description, category " +
+                     "FROM transactions " +
+                     "WHERE description LIKE ? " +
+                     "ORDER BY transaction_date DESC";
 
-	        try (ResultSet rs = pstmt.executeQuery()) {
-	            while (rs.next()) {
-	                Transaction transaction = new Transaction(
-	                    TransactionType.valueOf(rs.getString("transaction_type")),
-	                    rs.getBigDecimal("amount"),
-	                    rs.getDate("transaction_date").toLocalDate(),
-	                    rs.getString("description"),
-	                    TransactionCategory.valueOf(rs.getString("category"))
-	                );
-	                results.add(transaction);
-	            }
-	        }
-	    } 
-  
-	    return results;
-	}
-   
-   // search by category
-   
-   public List<Transaction> searchByCategory(TransactionCategory category) throws SQLException {
-	    List<Transaction> results = new ArrayList<>();
+        try (Connection conn = DatabaseConnection.getConnection();
+             PreparedStatement pstmt = conn.prepareStatement(sql)) {
 
-	    String sql = "SELECT transaction_type, amount, transaction_date, description, category " +
-	                 "FROM transactions " +
-	                 "WHERE category = ? " +
-	                 "ORDER BY transaction_date DESC";
+            pstmt.setString(1, "%" + keyword + "%");
 
-	    try (Connection conn = DatabaseConnection.getConnection();
-	         PreparedStatement pstmt = conn.prepareStatement(sql)) {
+            try (ResultSet rs = pstmt.executeQuery()) {
+                while (rs.next()) {
+                    results.add(mapRow(rs));
+                }
+            }
+        }
 
-	        pstmt.setString(1, category.name());
+        return results;
+    }
 
-	        try (ResultSet rs = pstmt.executeQuery()) {
-	            while (rs.next()) {
-	                Transaction transaction = new Transaction(
-	                    TransactionType.valueOf(rs.getString("transaction_type")),
-	                    rs.getBigDecimal("amount"),
-	                    rs.getDate("transaction_date").toLocalDate(),
-	                    rs.getString("description"),
-	                    TransactionCategory.valueOf(rs.getString("category"))
-	                );
-	                results.add(transaction);
-	            }
-	        }
-	    }
+    public List<Transaction> searchByCategory(TransactionCategory category) throws SQLException {
+        List<Transaction> results = new ArrayList<>();
 
-	    return results;
-	}
-    
-   public List<Transaction> searchByType(TransactionType type) throws SQLException {
-	    List<Transaction> results = new ArrayList<>();
+        String sql = "SELECT transaction_type, amount, transaction_date, description, category " +
+                     "FROM transactions " +
+                     "WHERE category = ? " +
+                     "ORDER BY transaction_date DESC";
 
-	    String sql = "SELECT transaction_type, amount, transaction_date, description, category " +
-	                 "FROM transactions " +
-	                 "WHERE transaction_type = ? " +
-	                 "ORDER BY transaction_date DESC";
+        try (Connection conn = DatabaseConnection.getConnection();
+             PreparedStatement pstmt = conn.prepareStatement(sql)) {
 
-	    try (Connection conn = DatabaseConnection.getConnection();
-	         PreparedStatement pstmt = conn.prepareStatement(sql)) {
+            pstmt.setString(1, category.name());
 
-	        pstmt.setString(1, type.name());
+            try (ResultSet rs = pstmt.executeQuery()) {
+                while (rs.next()) {
+                    results.add(mapRow(rs));
+                }
+            }
+        }
 
-	        try (ResultSet rs = pstmt.executeQuery()) {
-	            while (rs.next()) {
-	                Transaction transaction = new Transaction(
-	                    TransactionType.valueOf(rs.getString("transaction_type")),
-	                    rs.getBigDecimal("amount"),
-	                    rs.getDate("transaction_date").toLocalDate(),
-	                    rs.getString("description"),
-	                    TransactionCategory.valueOf(rs.getString("category"))
-	                );
-	                results.add(transaction);
-	            }
-	        }
-	    }
+        return results;
+    }
 
-	    return results;
-	}
+    public List<Transaction> searchByType(TransactionType type) throws SQLException {
+        List<Transaction> results = new ArrayList<>();
+
+        String sql = "SELECT transaction_type, amount, transaction_date, description, category " +
+                     "FROM transactions " +
+                     "WHERE transaction_type = ? " +
+                     "ORDER BY transaction_date DESC";
+
+        try (Connection conn = DatabaseConnection.getConnection();
+             PreparedStatement pstmt = conn.prepareStatement(sql)) {
+
+            pstmt.setString(1, type.name());
+
+            try (ResultSet rs = pstmt.executeQuery()) {
+                while (rs.next()) {
+                    results.add(mapRow(rs));
+                }
+            }
+        }
+
+        return results;
+    }
+
+    private Transaction mapRow(ResultSet rs) throws SQLException {
+        return new Transaction(
+            TransactionType.valueOf(rs.getString("transaction_type")),
+            rs.getBigDecimal("amount"),
+            rs.getDate("transaction_date").toLocalDate(),
+            rs.getString("description"),
+            TransactionCategory.valueOf(rs.getString("category"))
+        );
+    }
 }
