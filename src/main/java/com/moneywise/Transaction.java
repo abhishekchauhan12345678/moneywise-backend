@@ -10,7 +10,8 @@ public class Transaction {
     private String description;
     private TransactionCategory category;
 
-
+    public Transaction() {
+    }
     public Transaction(
             TransactionType type,
             BigDecimal amount,

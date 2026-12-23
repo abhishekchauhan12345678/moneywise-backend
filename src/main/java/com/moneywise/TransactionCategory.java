@@ -1,8 +1,16 @@
 package com.moneywise;
 
 public enum TransactionCategory {
-
+    // Income
     SALARY,
+    FREELANCE,
+    BUSINESS,
+    INVESTMENT,
+    RENTAL_INCOME,
+    REFUND,
+    GIFT,
+
+    // Expense
     FOOD,
     TRANSPORT,
     SHOPPING,
@@ -11,6 +19,6 @@ public enum TransactionCategory {
     HEALTH,
     BILLS,
     RENT,
-    INVESTMENT,
+    TRAVEL,
     OTHER
 }
