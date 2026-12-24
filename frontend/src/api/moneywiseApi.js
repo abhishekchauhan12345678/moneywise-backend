@@ -1,5 +1,6 @@
-const API_BASE = '/moneywise-backend/api';
-
+const API_BASE = import.meta.env.PROD
+  ? 'https://moneywise-backend-production-72f0297e.up.railway.app/api'
+  : '/moneywise-backend/api';
 async function parseError(response, fallback) {
   const text = await response.text();
   const trimmed = text.trim();
